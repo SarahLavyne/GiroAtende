@@ -115,6 +115,23 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
           </label>
           <button class="primary" type="submit">Entrar <span aria-hidden="true">→</span></button>
           <button id="forgotLink" class="link-button" type="button">Esqueci minha senha</button>
+          <button id="firstAccessLink" class="link-button" type="button">Primeiro acesso da administradora</button>
+        </form>
+        <form id="firstAccessForm" class="hidden">
+          <label for="adminName">Nome completo
+            <input id="adminName" name="name" type="text" autocomplete="name" placeholder="Seu nome completo" required minlength="2" maxlength="160">
+          </label>
+          <label for="adminEmail">E-mail autorizado
+            <input id="adminEmail" name="email" type="email" autocomplete="email" value="melobragasarahlavyne@gmail.com" required>
+          </label>
+          <label for="adminPassword">Crie sua senha
+            <input id="adminPassword" name="password" type="password" autocomplete="new-password" placeholder="Pelo menos 8 caracteres" required minlength="8">
+          </label>
+          <label for="adminPasswordConfirm">Confirme sua senha
+            <input id="adminPasswordConfirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Digite a senha novamente" required minlength="8">
+          </label>
+          <button class="primary" type="submit">Criar acesso seguro <span aria-hidden="true">→</span></button>
+          <button id="backFromFirstAccess" class="link-button" type="button">Voltar para o login</button>
         </form>
         <form id="forgotForm" class="hidden">
           <label for="forgotEmail">E-mail cadastrado
@@ -152,7 +169,8 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
 <script>
 (function(){
   const $ = function(id){return document.getElementById(id)};
-  const forms = [$('loginForm'),$('forgotForm'),$('updateForm')];
+  const forms = [$('loginForm'),$('forgotForm'),$('updateForm'),$('firstAccessForm')];
+  const firstAccessFlow = new URLSearchParams(location.search).get('first-access') === '1';
   let recoveryFlow = new URLSearchParams(location.search).get('recovery') === '1';
   let activeProfile = null;
   const message = $('message');
@@ -180,6 +198,10 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       $('updateForm').classList.remove('hidden');
       $('cardTitle').textContent='Defina uma nova senha';
       $('cardSubtitle').textContent='Escolha uma senha segura para continuar.';
+    }else if(which==='firstAccess'){
+      $('firstAccessForm').classList.remove('hidden');
+      $('cardTitle').textContent='Primeiro acesso';
+      $('cardSubtitle').textContent='Crie a conta inicial da administradora. O e-mail precisa ser confirmado.';
     }
   }
   function busy(form,value,label){
@@ -206,8 +228,21 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       mode('login');
       return;
     }
-    const profileResult=await client.from('profiles').select('name,role,active,must_change_password').eq('id',user.id).maybeSingle();
-    const profile=profileResult.data;
+    let profileResult=await client.from('profiles').select('name,role,active,must_change_password').eq('id',user.id).maybeSingle();
+    let profile=profileResult.data;
+    const bootstrapName=localStorage.getItem('giro-first-admin-name');
+    if(!profile && !profileResult.error && bootstrapName){
+      const bootstrap=await client.rpc('bootstrap_first_admin',{p_name:bootstrapName});
+      if(bootstrap.error){
+        await client.auth.signOut({scope:'local'});
+        mode('login');
+        showMessage(bootstrap.error.message || 'Não foi possível ativar a primeira conta. Confirme o e-mail e tente novamente.','error');
+        return;
+      }
+      localStorage.removeItem('giro-first-admin-name');
+      profileResult=await client.from('profiles').select('name,role,active,must_change_password').eq('id',user.id).maybeSingle();
+      profile=profileResult.data;
+    }
     if(profileResult.error || !profile || !profile.active || !['admin','user','tech'].includes(profile.role)){
       await client.auth.signOut({scope:'local'});
       mode('login');
@@ -249,7 +284,36 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
     $('togglePassword').setAttribute('aria-label',visible?'Ocultar senha':'Mostrar senha');
   });
   $('forgotLink').addEventListener('click',function(){mode('forgot')});
+  $('firstAccessLink').addEventListener('click',function(){mode('firstAccess')});
+  $('backFromFirstAccess').addEventListener('click',function(){mode('login')});
   $('backLogin').addEventListener('click',function(){mode('login')});
+  $('firstAccessForm').addEventListener('submit',async function(event){
+    event.preventDefault();clearMessage();busy($('firstAccessForm'),true,'Criando acesso...');
+    try{
+      const name=$('adminName').value.trim();
+      const email=$('adminEmail').value.trim().toLowerCase();
+      const password=$('adminPassword').value;
+      const confirm=$('adminPasswordConfirm').value;
+      if(name.length<2)throw new Error('Informe seu nome completo.');
+      if(password.length<8)throw new Error('A senha precisa ter pelo menos 8 caracteres.');
+      if(password!==confirm)throw new Error('As senhas não conferem.');
+      localStorage.setItem('giro-first-admin-name',name);
+      const result=await client.auth.signUp({email:email,password:password,options:{emailRedirectTo:location.origin+'/?first-access=1'}});
+      if(result.error)throw result.error;
+      if(result.data && result.data.session){
+        const bootstrap=await client.rpc('bootstrap_first_admin',{p_name:name});
+        if(bootstrap.error)throw bootstrap.error;
+        localStorage.removeItem('giro-first-admin-name');
+        await enterWithCurrentSession();
+        showMessage('Primeira conta de administradora ativada com sucesso.','success');
+      }else{
+        mode('login');
+        showMessage('Cadastro iniciado! Enviamos um link de confirmação para o e-mail autorizado. Abra a mensagem e confirme o endereço para ativar sua conta.','success');
+      }
+    }catch(error){
+      showMessage(friendlyError(error),'error');
+    }finally{busy($('firstAccessForm'),false)}
+  });
   $('loginForm').addEventListener('submit',async function(event){
     event.preventDefault();clearMessage();busy($('loginForm'),true,'Verificando...');
     try{
@@ -321,6 +385,9 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
     if(result.data && result.data.session){
       if(recoveryFlow){mode('update');showMessage('Escolha uma nova senha para concluir a recuperação.','info')}
       else await enterWithCurrentSession();
+    }else if(firstAccessFlow){
+      mode('login');
+      showMessage('Depois de confirmar o e-mail, entre com a senha criada para concluir a ativação da primeira administradora.','info');
     }else if(recoveryFlow){
       mode('login');
       showMessage('O link de recuperação expirou ou não é válido. Solicite um novo e-mail.','error');
