@@ -255,6 +255,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       showMessage('Por segurança, altere sua senha antes de continuar.','info');
       return;
     }
+    if(profile.role==='admin'){location.replace('/admin.html');return;}
     $('authViews').classList.add('hidden');
     $('welcomeView').classList.remove('hidden');
     $('profileName').textContent=profile.name;
