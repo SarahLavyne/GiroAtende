@@ -45,7 +45,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 </div>
 <div class="formgrid" style="grid-template-columns:minmax(180px,260px) 1fr;align-items:end">
 <label>Dia da escala<input id="scheduleDay" type="date" readonly></label>
-<div class="actions"><button id="generateSchedule" class="primary" type="button">Gerar prévia</button><button id="saveSchedule" type="button" disabled>Salvar como rascunho</button></div>
+<div class="actions"><button id="generateSchedule" class="primary" type="button" disabled>Gerar prévia</button><button id="saveSchedule" type="button" disabled>Salvar como rascunho</button></div>
 </div>
 <div id="scheduleNotice" class="notice info show" style="margin-top:14px">Carregando disponibilidade da equipe...</div>
 <div id="scheduleSummary"></div>
@@ -53,7 +53,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 </div>
 </section>
 <section id="tab-desks" class="tab"><div class="panel"><h2>Guichês de atendimento</h2><p class="sub">Os guichês 5 e 4 são essenciais e têm prioridade de cobertura. Nesta etapa, a numeração e o setor são preservados.</p><div id="deskList" class="deskgrid"></div></div></section>
-<section id="tab-settings" class="tab"><div class="panel settings"><h2>Regras padrão da operação</h2><p class="sub">Parâmetros iniciais do turno e da rotatividade. A escala automática será implementada na próxima etapa.</p>
+<section id="tab-settings" class="tab"><div class="panel settings"><h2>Regras padrão da operação</h2><p class="sub">Parâmetros do turno, da rotação dos postos e da janela de intervalos.</p>
 <form id="settingsForm"><div class="formgrid">
 <label>Duração no guichê (minutos)<input name="desk_minutes" type="number" min="5" max="240" required></label>
 <label>Duração no suporte (minutos)<input name="support_minutes" type="number" min="5" max="240" required></label>
@@ -64,7 +64,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 <label>Limite de confirmação<input name="cutoff" type="time" required></label>
 <label>Mínimo disponível para intervalo<input name="min_available_for_break" type="number" min="4" max="7" required></label>
 </div><div class="actions" style="margin-top:14px"><button class="primary" type="submit">Salvar configurações</button><button id="restoreDefaults" type="button">Restaurar padrão</button></div></form></div></section>
-<p class="foot">GiroAtende · As alterações são salvas no banco de dados do projeto. A escala oficial ainda não é gerada nesta versão.</p>
+<p class="foot">GiroAtende · Escalas geradas ficam como rascunho até a revisão e confirmação administrativa.</p>
 </main>
 <dialog id="editStaffDialog" class="modal">
   <form id="editStaffForm">
@@ -135,7 +135,7 @@ $('settingsForm').addEventListener('submit',async e=>{e.preventDefault();const f
 $('restoreDefaults').addEventListener('click',async()=>{if(!confirm('Restaurar os parâmetros padrão?'))return;const r=await client.from('rotation_settings').update(defaults).eq('id',true);if(r.error){notify(r.error.message,'error');return}notify('Padrões restaurados.','success');await loadSettings()});
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));if(b.dataset.tab==='history'){try{await loadHistory()}catch(e){notify('Não foi possível carregar o histórico: '+e.message,'error')}}if(b.dataset.tab==='schedule'){try{await loadScheduleAvailability()}catch(e){scheduleNotice('Não foi possível carregar a disponibilidade: '+e.message,'error')}}}));
 
-function nextBusinessDay(){const d=new Date();d.setDate(d.getDate()+1);while(d.getDay()===0||d.getDay()===6)d.setDate(d.getDate()+1);return d.toLocaleDateString('en-CA')}
+function nextBusinessDay(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(p.map(x=>[x.type,x.value]));const d=new Date(Date.UTC(Number(v.year),Number(v.month)-1,Number(v.day)+1));while(d.getUTCDay()===0||d.getUTCDay()===6)d.setUTCDate(d.getUTCDate()+1);return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0')}
 function minutes(t){const [h,m]=String(t).slice(0,5).split(':').map(Number);return h*60+m}
 function hhmm(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
 async function loadScheduleAvailability(){
@@ -144,8 +144,8 @@ async function loadScheduleAvailability(){
  if(r.error)throw r.error;
  const ready=(r.data||[]).filter(x=>x.status==='Presente');
  $('scheduleAvailable').textContent=ready.length;
- if(ready.length<4){scheduleNotice('Ainda não é possível gerar: há '+ready.length+' funcionário(s) presente(s). Precisamos de pelo menos 4 para manter os guichês 5 e 4 e os dois apoios. Funcionários ausentes, estudando ou em suporte técnico não entram na escala.','info');return}
- scheduleNotice(ready.length>=7?'Equipe suficiente. Com 7 ou mais presentes, o sistema distribui intervalos individuais sem deixar os guichês 5 e 4 descobertos.':'Equipe suficiente para uma escala reduzida. Com menos de 6 presentes, a prioridade será manter os guichês 5 e 4 e os dois apoios.','success');
+ if(ready.length<4){$('generateSchedule').disabled=true;scheduleNotice('Ainda não é possível gerar: há '+ready.length+' funcionário(s) presente(s). Precisamos de pelo menos 4 para manter os guichês 5 e 4 e os dois apoios. Funcionários ausentes, estudando ou em suporte técnico não entram na escala.','info');return}
+ $('generateSchedule').disabled=false;scheduleNotice(ready.length>=7?'Equipe suficiente. Com 7 ou mais presentes, o sistema distribui intervalos individuais sem deixar os guichês 5 e 4 descobertos.':'Equipe suficiente para uma escala reduzida. Com menos de 6 presentes, a prioridade será manter os guichês 5 e 4 e os dois apoios.','success');
 }
 function buildSchedulePreview(rows,settings){
  const workers=rows.map(x=>{const d=Array.isArray(x.staff_details)?x.staff_details[0]:x.staff_details;return {...x,start:minutes(d.starts_at),end:minutes(d.ends_at),roleCounts:{},total:0}}).filter(x=>x.end>x.start);
