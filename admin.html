@@ -18,7 +18,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 <div class="stat"><span>Funcionários ativos</span><strong id="totalStaff">—</strong></div><div class="stat"><span>Presentes</span><strong id="presentStaff">—</strong></div><div class="stat"><span>Em suporte técnico</span><strong id="supportStaff">—</strong></div><div class="stat"><span>Guichês ativos</span><strong id="activeDesks">—</strong></div>
 </section>
 <nav class="tabs" aria-label="Seções administrativas">
-<button data-tab="team" aria-selected="true">Equipe</button><button data-tab="history" aria-selected="false">Histórico</button><button data-tab="desks" aria-selected="false">Guichês</button><button data-tab="settings" aria-selected="false">Configurações</button>
+<button data-tab="team" aria-selected="true">Equipe</button><button data-tab="history" aria-selected="false">Histórico</button><button data-tab="schedule" aria-selected="false">Escalas</button><button data-tab="desks" aria-selected="false">Guichês</button><button data-tab="settings" aria-selected="false">Configurações</button>
 </nav>
 <section id="tab-team" class="tab active">
 <div class="panel"><h2>Cadastro de funcionários</h2><p class="sub">Cadastre a equipe que participa da escala. O cadastro aqui não cria automaticamente um login individual.</p>
@@ -34,6 +34,24 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 <div class="panel" style="margin-top:14px"><h2>Equipe cadastrada</h2><p class="sub">Altere o status durante a operação ou desative alguém que não faz mais parte da equipe.</p><div class="searchbar"><input id="staffSearch" type="search" placeholder="Buscar por nome, vínculo ou matrícula" aria-label="Buscar funcionário"><select id="staffFilter" aria-label="Filtrar equipe" style="max-width:220px"><option value="all">Todos</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select></div><div id="staffList" class="tablewrap"><p class="empty">Carregando equipe...</p></div></div>
 </section>
 <section id="tab-history" class="tab"><div class="panel"><h2>Histórico de alterações</h2><p class="sub">Registro automático das mudanças de status da equipe. As informações são somente para consulta.</p><div class="history-tools"><label>Buscar funcionário<input id="historySearch" type="search" placeholder="Digite um nome"></label><label>Filtrar status novo<select id="historyStatus"><option value="">Todos os status</option><option>Presente</option><option>Ausente</option><option>Estudando</option><option>Suporte técnico</option></select></label><button id="refreshHistory" type="button">Atualizar histórico</button></div><p id="historyCount" class="sub" aria-live="polite"></p><div id="historyList"><p class="empty">Abra esta aba para carregar o histórico.</p></div></div></section>
+<section id="tab-schedule" class="tab">
+<div class="panel">
+<h2>Gerador automático de escalas</h2>
+<p class="sub">Monte a prévia do próximo dia útil. A escala só será gravada como rascunho depois da sua aprovação.</p>
+<div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px">
+<div class="stat"><span>Presentes e disponíveis</span><strong id="scheduleAvailable">—</strong></div>
+<div class="stat"><span>Mínimo para gerar</span><strong>4</strong></div>
+<div class="stat"><span>Guichês prioritários</span><strong>5 e 4</strong></div>
+</div>
+<div class="formgrid" style="grid-template-columns:minmax(180px,260px) 1fr;align-items:end">
+<label>Dia da escala<input id="scheduleDay" type="date" readonly></label>
+<div class="actions"><button id="generateSchedule" class="primary" type="button">Gerar prévia</button><button id="saveSchedule" type="button" disabled>Salvar como rascunho</button></div>
+</div>
+<div id="scheduleNotice" class="notice info show" style="margin-top:14px">Carregando disponibilidade da equipe...</div>
+<div id="scheduleSummary"></div>
+<div id="schedulePreview" class="tablewrap"></div>
+</div>
+</section>
 <section id="tab-desks" class="tab"><div class="panel"><h2>Guichês de atendimento</h2><p class="sub">Os guichês 5 e 4 são essenciais e têm prioridade de cobertura. Nesta etapa, a numeração e o setor são preservados.</p><div id="deskList" class="deskgrid"></div></div></section>
 <section id="tab-settings" class="tab"><div class="panel settings"><h2>Regras padrão da operação</h2><p class="sub">Parâmetros iniciais do turno e da rotatividade. A escala automática será implementada na próxima etapa.</p>
 <form id="settingsForm"><div class="formgrid">
@@ -67,8 +85,9 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 (function(){
 const $=id=>document.getElementById(id);
 const client=window.supabase.createClient(window.GIRO_SUPABASE_URL,window.GIRO_SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true}});
-let currentSettings=null;let staffRows=[];
+let currentSettings=null;let staffRows=[];let schedulePreviewRows=[];let scheduleGeneratedDay=null;
 const defaults={desk_minutes:60,support_minutes:60,break_minutes:30,earliest_break:'08:00',latest_break:'12:00',prealert_minutes:5,cutoff:'18:00',min_available_for_break:4};
+function scheduleNotice(msg,type='info'){const n=$('scheduleNotice');n.textContent=msg;n.className='notice show '+type;}
 function notify(msg,type='info'){const n=$('notice');n.textContent=msg;n.className='notice show '+type;window.scrollTo({top:0,behavior:'smooth'});}
 function time(v){return String(v||'').slice(0,5)}
 function val(form,name){return form.elements[name].value}
@@ -114,7 +133,82 @@ async function loadSettings(){const r=await client.from('rotation_settings').sel
 $('staffForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget;if(val(f,'starts_at')>=val(f,'ends_at')){notify('O fim do turno precisa ser posterior ao início.','error');return}const b=f.querySelector('button[type="submit"]');b.disabled=true;try{const ins=await client.from('staff').insert({display_name:val(f,'display_name').trim(),status:val(f,'status'),active:true}).select('id').single();if(ins.error)throw ins.error;const detail=await client.from('staff_details').insert({staff_id:ins.data.id,vinculo:val(f,'vinculo'),email:val(f,'email')||null,matricula:val(f,'matricula')||null,starts_at:val(f,'starts_at'),ends_at:val(f,'ends_at')});if(detail.error){await client.from('staff').update({active:false}).eq('id',ins.data.id);throw detail.error}f.reset();f.elements.starts_at.value='07:00';f.elements.ends_at.value='12:30';notify('Funcionário cadastrado com sucesso.','success');await loadStaff()}catch(err){notify(err.message||'Não foi possível cadastrar.','error')}finally{b.disabled=false}});
 $('settingsForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget;const obj={desk_minutes:Number(val(f,'desk_minutes')),support_minutes:Number(val(f,'support_minutes')),break_minutes:Number(val(f,'break_minutes')),earliest_break:val(f,'earliest_break'),latest_break:val(f,'latest_break'),prealert_minutes:Number(val(f,'prealert_minutes')),cutoff:val(f,'cutoff'),min_available_for_break:Number(val(f,'min_available_for_break'))};if(obj.earliest_break>obj.latest_break){notify('O horário inicial do intervalo não pode ser posterior ao final.','error');return}const r=await client.from('rotation_settings').update(obj).eq('id',true);if(r.error){notify(r.error.message,'error');return}notify('Configurações salvas.','success');await loadSettings()});
 $('restoreDefaults').addEventListener('click',async()=>{if(!confirm('Restaurar os parâmetros padrão?'))return;const r=await client.from('rotation_settings').update(defaults).eq('id',true);if(r.error){notify(r.error.message,'error');return}notify('Padrões restaurados.','success');await loadSettings()});
-document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));if(b.dataset.tab==='history'){try{await loadHistory()}catch(e){notify('Não foi possível carregar o histórico: '+e.message,'error')}}}));
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));if(b.dataset.tab==='history'){try{await loadHistory()}catch(e){notify('Não foi possível carregar o histórico: '+e.message,'error')}}if(b.dataset.tab==='schedule'){try{await loadScheduleAvailability()}catch(e){scheduleNotice('Não foi possível carregar a disponibilidade: '+e.message,'error')}}}));
+
+function nextBusinessDay(){const d=new Date();d.setDate(d.getDate()+1);while(d.getDay()===0||d.getDay()===6)d.setDate(d.getDate()+1);return d.toLocaleDateString('en-CA')}
+function minutes(t){const [h,m]=String(t).slice(0,5).split(':').map(Number);return h*60+m}
+function hhmm(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')}
+async function loadScheduleAvailability(){
+ const day=nextBusinessDay();$('scheduleDay').value=day;$('saveSchedule').disabled=true;schedulePreviewRows=[];$('schedulePreview').innerHTML='';$('scheduleSummary').innerHTML='';
+ const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).order('display_name');
+ if(r.error)throw r.error;
+ const ready=(r.data||[]).filter(x=>x.status==='Presente');
+ $('scheduleAvailable').textContent=ready.length;
+ if(ready.length<4){scheduleNotice('Ainda não é possível gerar: há '+ready.length+' funcionário(s) presente(s). Precisamos de pelo menos 4 para manter os guichês 5 e 4 e os dois apoios. Funcionários ausentes, estudando ou em suporte técnico não entram na escala.','info');return}
+ scheduleNotice(ready.length>=7?'Equipe suficiente. Com 7 ou mais presentes, o sistema distribui intervalos individuais sem deixar os guichês 5 e 4 descobertos.':'Equipe suficiente para uma escala reduzida. Com menos de 6 presentes, a prioridade será manter os guichês 5 e 4 e os dois apoios.','success');
+}
+function buildSchedulePreview(rows,settings){
+ const workers=rows.map(x=>{const d=Array.isArray(x.staff_details)?x.staff_details[0]:x.staff_details;return {...x,start:minutes(d.starts_at),end:minutes(d.ends_at),roleCounts:{},total:0}}).filter(x=>x.end>x.start);
+ if(workers.length<4)throw new Error('São necessários pelo menos 4 funcionários presentes.');
+ const start=Math.min(...workers.map(x=>x.start)),end=Math.max(...workers.map(x=>x.end));
+ const breaks=[];
+ if(workers.length>=7){
+  const duration=settings.break_minutes,first=minutes(settings.earliest_break),last=minutes(settings.latest_break);
+  const candidates=workers.slice().sort((a,b)=>(b.end-b.start)-(a.end-a.start));
+  let index=0;
+  for(let t=first;t<=last&&index<candidates.length;t+=duration){
+   const person=candidates[index++];if(t>=person.start&&t+duration<=person.end)breaks.push({staff:person,start:t,end:t+duration});
+  }
+ }
+ const baseRoles=workers.length>=6?['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2']:['Guichê 5','Guichê 4','Apoio 5+4','Apoio 3+2'];
+ const boundaries=new Set([start,end]);
+ for(let t=start+settings.desk_minutes;t<end;t+=settings.desk_minutes)boundaries.add(t);
+ breaks.forEach(b=>{boundaries.add(b.start);boundaries.add(b.end)});
+ const points=[...boundaries].sort((a,b)=>a-b),out=[];
+ for(let i=0;i<points.length-1;i++){
+  const a=points[i],b=points[i+1];if(a===b)continue;
+  const active=workers.filter(w=>w.start<=a&&w.end>=b&&!breaks.some(x=>x.staff.id===w.id&&x.start<b&&x.end>a));
+  if(active.length<4)throw new Error('A equipe disponível cai para menos de 4 pessoas entre '+hhmm(a)+' e '+hhmm(b)+'. Ajuste os expedientes ou os intervalos.');
+  const roles=active.length>=6?baseRoles.slice():baseRoles.slice(0,4);
+  const ordered=active.slice().sort((x,y)=>{
+   const sx=x.total+(x.roleCounts['any']||0)*.01,sy=y.total+(y.roleCounts['any']||0)*.01;
+   return sx-sy||x.display_name.localeCompare(y.display_name,'pt-BR');
+  });
+  const offset=(i*2)%ordered.length;
+  const rotated=ordered.slice(offset).concat(ordered.slice(0,offset));
+  roles.forEach((role,j)=>{const w=rotated[j];out.push({staff_id:w.id,staff_name:w.display_name,post:role,starts_at:hhmm(a),ends_at:hhmm(b)});w.total++;w.roleCounts[role]=(w.roleCounts[role]||0)+1});
+  active.slice(roles.length).forEach(w=>{out.push({staff_id:w.id,staff_name:w.display_name,post:'Reserva operacional',starts_at:hhmm(a),ends_at:hhmm(b)});w.total++});
+  breaks.filter(x=>x.start<=a&&x.end>=b).forEach(x=>out.push({staff_id:x.staff.id,staff_name:x.staff.display_name,post:'Intervalo',starts_at:hhmm(a),ends_at:hhmm(b)}));
+ }
+ return out;
+}
+function renderSchedulePreview(rows){
+ const groups=[...new Set(rows.map(x=>x.starts_at+'–'+x.ends_at))];
+ $('scheduleSummary').innerHTML='<p class="sub">'+groups.length+' blocos de horário · '+new Set(rows.map(x=>x.staff_id)).size+' funcionário(s) · '+rows.filter(x=>x.post==='Intervalo').length+' bloco(s) de intervalo</p>';
+ $('schedulePreview').innerHTML='<table><thead><tr><th>Horário</th><th>Funcionário</th><th>Posto</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+x.starts_at+'–'+x.ends_at+'</td><td>'+escapeHtml(x.staff_name)+'</td><td><span class="pill">'+escapeHtml(x.post)+'</span></td></tr>').join('')+'</tbody></table>';
+}
+$('generateSchedule').addEventListener('click',async()=>{
+ const btn=$('generateSchedule');btn.disabled=true;$('saveSchedule').disabled=true;
+ try{
+  const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).eq('status','Presente').order('display_name');
+  if(r.error)throw r.error;
+  const s=await client.from('rotation_settings').select('*').eq('id',true).single();if(s.error)throw s.error;
+  schedulePreviewRows=buildSchedulePreview(r.data||[],s.data);scheduleGeneratedDay=$('scheduleDay').value;renderSchedulePreview(schedulePreviewRows);
+  scheduleNotice('Prévia calculada. Confira a distribuição antes de salvar. A escala ainda não foi confirmada.','success');$('saveSchedule').disabled=false;
+ }catch(e){scheduleNotice(e.message||'Não foi possível gerar a escala.','error');$('schedulePreview').innerHTML='';$('scheduleSummary').innerHTML='';}
+ finally{btn.disabled=false}
+});
+$('saveSchedule').addEventListener('click',async()=>{
+ if(!schedulePreviewRows.length||scheduleGeneratedDay!==$('scheduleDay').value)return;
+ if(!confirm('Salvar esta prévia como rascunho para o próximo dia útil? Ela ainda não será publicada nem confirmada.'))return;
+ const btn=$('saveSchedule');btn.disabled=true;
+ try{
+  const payload=schedulePreviewRows.map(({staff_id,post,starts_at,ends_at})=>({staff_id,post,starts_at,ends_at}));
+  const {error}=await client.rpc('save_schedule_draft',{p_day:scheduleGeneratedDay,p_assignments:payload});
+  if(error)throw error;scheduleNotice('Rascunho salvo com sucesso. A escala ainda precisa ser revisada e confirmada.','success');
+ }catch(e){scheduleNotice(e.message||'Não foi possível salvar o rascunho.','error');}
+ finally{btn.disabled=false}
+});
 $('logout').addEventListener('click',async()=>{await client.auth.signOut();location.replace('/')});
 $('themeBtn').addEventListener('click',()=>{const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.setItem('giro-theme',n)});
 document.documentElement.dataset.theme=localStorage.getItem('giro-theme')||'light';
