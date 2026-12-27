@@ -124,7 +124,7 @@ function rolesForCount(n){
  if(n===4)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2'];
  if(n===5)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio geral'];
  if(n===6)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2'];
- if(n>=7)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2','Apoio extra',...Array.from({length:n-7},(_,i)=>'Apoio extra '+(i+2))];
+ if(n>=7)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2','Apoio extra',...Array.from({length:n-7},(_,i)=>'Apoio extra '+(i+8))];
  return [];
 }
 function nextMonday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(p.map(x=>[x.type,x.value]));const d=new Date(Date.UTC(+v.year,+v.month-1,+v.day));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+7);return d.toISOString().slice(0,10)}
