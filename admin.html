@@ -34,7 +34,7 @@ html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f
 <div class="panel" style="margin-top:14px"><h2>Equipe cadastrada</h2><p class="sub">Altere o status durante a operação ou desative alguém que não faz mais parte da equipe.</p><div class="searchbar"><input id="staffSearch" type="search" placeholder="Buscar por nome, vínculo ou matrícula" aria-label="Buscar funcionário"><select id="staffFilter" aria-label="Filtrar equipe" style="max-width:220px"><option value="all">Todos</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select></div><div id="staffList" class="tablewrap"><p class="empty">Carregando equipe...</p></div></div>
 </section>
 <section id="tab-history" class="tab"><div class="panel"><h2>Histórico de alterações</h2><p class="sub">Registro automático das mudanças de status da equipe. As informações são somente para consulta.</p><div class="history-tools"><label>Buscar funcionário<input id="historySearch" type="search" placeholder="Digite um nome"></label><label>Filtrar status novo<select id="historyStatus"><option value="">Todos os status</option><option>Presente</option><option>Ausente</option><option>Estudando</option><option>Suporte técnico</option></select></label><button id="refreshHistory" type="button">Atualizar histórico</button></div><p id="historyCount" class="sub" aria-live="polite"></p><div id="historyList"><p class="empty">Abra esta aba para carregar o histórico.</p></div></div></section>
-<section id="tab-schedule" class="tab"><div class="panel"><h2>Escala semanal</h2><p class="sub">As funções permanecem fixas de segunda a sexta. A distribuição considera as escalas anteriores confirmadas.</p><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px"><div class="stat"><span>Funcionários presentes</span><strong id="scheduleAvailable">—</strong></div><div class="stat"><span>Funções</span><strong>7</strong></div><div class="stat"><span>Período</span><strong>Seg–Sex</strong></div></div><div class="formgrid" style="grid-template-columns:minmax(180px,260px) 1fr;align-items:end"><label>Segunda-feira<input id="scheduleDay" type="date" readonly></label><div class="actions"><button id="generateSchedule" class="primary" type="button" disabled>Gerar prévia semanal</button><button id="saveSchedule" type="button" disabled>Salvar como rascunho</button></div></div><div id="scheduleNotice" class="notice info show" style="margin-top:14px">Carregando disponibilidade...</div><div id="scheduleSummary"></div><div id="schedulePreview" class="tablewrap"></div></div></section>
+<section id="tab-schedule" class="tab"><div class="panel"><h2>Escala semanal</h2><p class="sub">As funções mudam diariamente. A quantidade de funções se adapta às pessoas presentes, mantendo os guichês 5 e 4 como prioridade.</p><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px"><div class="stat"><span>Funcionários presentes</span><strong id="scheduleAvailable">—</strong></div><div class="stat"><span>Funções</span><strong id="scheduleRoleCount">—</strong></div><div class="stat"><span>Período</span><strong>Seg–Sex</strong></div></div><div class="formgrid" style="grid-template-columns:minmax(180px,260px) 1fr;align-items:end"><label>Segunda-feira<input id="scheduleDay" type="date" readonly></label><div class="actions"><button id="generateSchedule" class="primary" type="button" disabled>Gerar prévia semanal</button><button id="saveSchedule" type="button" disabled>Salvar como rascunho</button></div></div><div id="scheduleNotice" class="notice info show" style="margin-top:14px">Carregando disponibilidade...</div><div id="scheduleSummary"></div><div id="schedulePreview" class="tablewrap"></div></div></section>
 <section id="tab-desks" class="tab"><div class="panel"><h2>Guichês de atendimento</h2><p class="sub">Os guichês 5 e 4 são essenciais e têm prioridade de cobertura. Nesta etapa, a numeração e o setor são preservados.</p><div id="deskList" class="deskgrid"></div></div></section>
 <section id="tab-settings" class="tab"><div class="panel settings"><h2>Regras padrão da operação</h2><p class="sub">Parâmetros do turno, da rotação dos postos e da janela de intervalos.</p>
 <form id="settingsForm"><div class="formgrid">
@@ -120,12 +120,80 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',as
 
 function nextMonday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(p.map(x=>[x.type,x.value]));const d=new Date(Date.UTC(+v.year,+v.month-1,+v.day));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+7);return d.toISOString().slice(0,10)}
 function addDays(day,n){const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
-const weeklyRoles=['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2','Apoio extra'];
-async function loadScheduleAvailability(){const monday=nextMonday();$('scheduleDay').value=monday;$('saveSchedule').disabled=true;schedulePreviewRows=[];$('schedulePreview').innerHTML='';$('scheduleSummary').innerHTML='';const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).order('display_name');if(r.error)throw r.error;const ready=(r.data||[]).filter(x=>x.status==='Presente'&&x.staff_details);$('scheduleAvailable').textContent=ready.length;if(ready.length!==7){$('generateSchedule').disabled=true;scheduleNotice('Para gerar a escala completa, precisamos de exatamente 7 funcionários ativos, presentes e com expediente cadastrado. Há '+ready.length+' no momento. A escala reduzida depende de regras da chefia; nenhuma função será retirada automaticamente.','info');return}$('generateSchedule').disabled=false;scheduleNotice('Equipe completa. As sete funções permanecerão fixas durante toda a semana.','success')}
-async function buildWeeklyPreview(rows,monday){const workers=rows.map(x=>({...x,details:Array.isArray(x.staff_details)?x.staff_details[0]:x.staff_details})).filter(x=>x.details);if(workers.length!==7)throw Error('São necessários sete funcionários presentes.');const h=await client.from('assignments').select('staff_id,post,day,schedules!inner(state)').lt('day',monday).in('schedules.state',['confirmed','locked']).limit(1000);if(h.error)throw h.error;const total=Object.fromEntries(workers.map(w=>[w.id,0])),roles=Object.fromEntries(workers.map(w=>[w.id,{}]));(h.data||[]).forEach(a=>{if(total[a.staff_id]!==undefined){total[a.staff_id]++;roles[a.staff_id][a.post]=(roles[a.staff_id][a.post]||0)+1}});const pool=workers.slice(),out=[];weeklyRoles.forEach(role=>{pool.sort((a,b)=>(roles[a.id][role]||0)-(roles[b.id][role]||0)||total[a.id]-total[b.id]||a.display_name.localeCompare(b.display_name,'pt-BR'));const w=pool.shift();out.push({staff_id:w.id,staff_name:w.display_name,post:role,starts_at:w.details.starts_at,ends_at:w.details.ends_at});total[w.id]+=5});return out}
-function renderSchedulePreview(rows){$('scheduleSummary').innerHTML='<p class="sub">Período: '+new Date($('scheduleDay').value+'T12:00:00').toLocaleDateString('pt-BR')+' a '+new Date(addDays($('scheduleDay').value,4)+'T12:00:00').toLocaleDateString('pt-BR')+' · 7 pessoas · 7 funções fixas</p>';$('schedulePreview').innerHTML='<table><thead><tr><th>Funcionário</th><th>Função da semana</th><th>Expediente</th></tr></thead><tbody>'+rows.map(x=>'<tr><td><strong>'+escapeHtml(x.staff_name)+'</strong></td><td><span class="pill">'+escapeHtml(x.post)+'</span></td><td>'+time(x.starts_at)+'–'+time(x.ends_at)+'</td></tr>').join('')+'</tbody></table>'}
-$('generateSchedule').addEventListener('click',async()=>{const b=$('generateSchedule');b.disabled=true;$('saveSchedule').disabled=true;try{const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).eq('status','Presente').order('display_name');if(r.error)throw r.error;schedulePreviewRows=await buildWeeklyPreview(r.data||[],$('scheduleDay').value);scheduleGeneratedDay=$('scheduleDay').value;renderSchedulePreview(schedulePreviewRows);scheduleNotice('Prévia semanal pronta. Confira a distribuição antes de salvar. Ainda não foi publicada.','success');$('saveSchedule').disabled=false}catch(e){scheduleNotice(e.message||'Falha ao gerar prévia.','error')}finally{b.disabled=false}});
-$('saveSchedule').addEventListener('click',async()=>{if(schedulePreviewRows.length!==7||scheduleGeneratedDay!==$('scheduleDay').value)return;if(!confirm('Salvar a distribuição de segunda a sexta como rascunho?'))return;const b=$('saveSchedule');b.disabled=true;try{const payload=schedulePreviewRows.map(({staff_id,post,starts_at,ends_at})=>({staff_id,post,starts_at,ends_at}));const {error}=await client.rpc('save_weekly_schedule_draft',{p_week_start:scheduleGeneratedDay,p_assignments:payload});if(error)throw error;scheduleNotice('Rascunho semanal salvo para os cinco dias úteis. Ainda não está publicado nem confirmado.','success')}catch(e){scheduleNotice(e.message||'Falha ao salvar rascunho.','error')}finally{b.disabled=false}});
+function rolesForCount(n){
+ if(n===2)return ['Guichê 5','Guichê 4'];
+ if(n===3)return ['Guichê 5','Guichê 4','Suporte 5+4'];
+ if(n===4)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2'];
+ if(n===5)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio geral'];
+ if(n===6)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2'];
+ if(n===7)return ['Guichê 5','Guichê 4','Guichê 3','Guichê 2','Apoio 5+4','Apoio 3+2','Apoio extra'];
+ return [];
+}
+function nextMonday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(p.map(x=>[x.type,x.value]));const d=new Date(Date.UTC(+v.year,+v.month-1,+v.day));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+7);return d.toISOString().slice(0,10)}
+function addDays(day,n){const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
+const weekdayNames=['Segunda','Terça','Quarta','Quinta','Sexta'];
+async function loadScheduleAvailability(){
+ const monday=nextMonday();$('scheduleDay').value=monday;$('saveSchedule').disabled=true;$('generateSchedule').disabled=true;schedulePreviewRows=[];$('schedulePreview').innerHTML='';$('scheduleSummary').innerHTML='';
+ const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).order('display_name');
+ if(r.error)throw r.error;
+ const ready=(r.data||[]).filter(x=>x.status==='Presente'&&x.staff_details&&(Array.isArray(x.staff_details)?x.staff_details[0]:x.staff_details));
+ const n=ready.length;$('scheduleAvailable').textContent=n;$('scheduleRoleCount').textContent=n>=2&&n<=7?n:'—';
+ if(n<2){scheduleNotice('Há '+n+' pessoa(s) presente(s). São necessárias pelo menos duas para manter os guichês 5 e 4 abertos.','error');return}
+ if(n>7){scheduleNotice('Há '+n+' pessoas presentes. O modelo operacional atual contempla até sete funções; ajuste a disponibilidade ou a estrutura antes de gerar.','error');return}
+ $('generateSchedule').disabled=false;
+ scheduleNotice(n+' pessoa(s) disponíveis. A escala terá '+n+' função(ões) por dia, com rodízio diário de segunda a sexta.','success');
+}
+async function buildDailyPreview(rows,monday){
+ const workers=rows.map(x=>({...x,details:Array.isArray(x.staff_details)?x.staff_details[0]:x.staff_details})).filter(x=>x.details);
+ const n=workers.length,roles=rolesForCount(n);if(!roles.length)throw Error('A escala precisa de duas a sete pessoas presentes.');
+ const h=await client.from('assignments').select('staff_id,post,day,schedules!inner(state)').lt('day',monday).in('schedules.state',['confirmed','locked']).limit(5000);
+ if(h.error)throw h.error;
+ const history={};workers.forEach(w=>history[w.id]={});
+ (h.data||[]).forEach(a=>{if(history[a.staff_id])history[a.staff_id][a.post]=(history[a.staff_id][a.post]||0)+1});
+ const weekCounts={};workers.forEach(w=>weekCounts[w.id]={});
+ const lastPost={};const out=[];
+ for(let day=0;day<5;day++){
+  const pool=workers.slice();
+  const dayRoles=roles.slice(day%roles.length).concat(roles.slice(0,day%roles.length));
+  dayRoles.forEach((role,ri)=>{
+   pool.sort((a,b)=>{
+    const score=w=>(history[w.id][role]||0)*4+(weekCounts[w.id][role]||0)*12+(lastPost[w.id]===role?30:0);
+    const diff=score(a)-score(b);if(diff)return diff;
+    const ai=(workers.findIndex(w=>w.id===a.id)-day-ri+workers.length*2)%workers.length;
+    const bi=(workers.findIndex(w=>w.id===b.id)-day-ri+workers.length*2)%workers.length;
+    return ai-bi||a.display_name.localeCompare(b.display_name,'pt-BR');
+   });
+   const w=pool.shift();weekCounts[w.id][role]=(weekCounts[w.id][role]||0)+1;lastPost[w.id]=role;
+   out.push({day_offset:day,day:addDays(monday,day),day_name:weekdayNames[day],staff_id:w.id,staff_name:w.display_name,post:role,starts_at:w.details.starts_at,ends_at:w.details.ends_at});
+  });
+ }
+ return out;
+}
+function renderSchedulePreview(rows){
+ const monday=$('scheduleDay').value;const n=rows.length/5;
+ $('scheduleSummary').innerHTML='<p class="sub">Período: '+new Date(monday+'T12:00:00').toLocaleDateString('pt-BR')+' a '+new Date(addDays(monday,4)+'T12:00:00').toLocaleDateString('pt-BR')+' · '+n+' pessoas por dia · funções redistribuídas diariamente</p>';
+ $('schedulePreview').innerHTML='<table><thead><tr><th>Dia</th><th>Funcionário</th><th>Função do dia</th><th>Expediente</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+x.day_name+'</td><td><strong>'+escapeHtml(x.staff_name)+'</strong></td><td><span class="pill">'+escapeHtml(x.post)+'</span></td><td>'+time(x.starts_at)+'–'+time(x.ends_at)+'</td></tr>').join('')+'</tbody></table>';
+}
+$('generateSchedule').addEventListener('click',async()=>{
+ const b=$('generateSchedule');b.disabled=true;$('saveSchedule').disabled=true;
+ try{
+  const r=await client.from('staff').select('id,display_name,status,active,staff_details(starts_at,ends_at)').eq('active',true).eq('status','Presente').order('display_name');
+  if(r.error)throw r.error;
+  schedulePreviewRows=await buildDailyPreview(r.data||[],$('scheduleDay').value);scheduleGeneratedDay=$('scheduleDay').value;
+  renderSchedulePreview(schedulePreviewRows);scheduleNotice('Prévia diária pronta. As pessoas mudam de função a cada dia, não a cada hora. Confira antes de salvar.','success');$('saveSchedule').disabled=false;
+ }catch(e){scheduleNotice(e.message||'Falha ao gerar prévia.','error')}finally{b.disabled=false}
+});
+$('saveSchedule').addEventListener('click',async()=>{
+ if(!schedulePreviewRows.length||scheduleGeneratedDay!==$('scheduleDay').value)return;
+ if(!confirm('Salvar os cinco dias como rascunho, com funções diferentes a cada dia?'))return;
+ const b=$('saveSchedule');b.disabled=true;
+ try{
+  const payload=schedulePreviewRows.map(({day_offset,staff_id,post,starts_at,ends_at})=>({day_offset,staff_id,post,starts_at,ends_at}));
+  const {error}=await client.rpc('save_weekly_schedule_draft',{p_week_start:scheduleGeneratedDay,p_assignments:payload});
+  if(error)throw error;
+  scheduleNotice('Rascunho salvo para os cinco dias úteis, com rodízio diário. Ainda não está publicado nem confirmado.','success');
+ }catch(e){scheduleNotice(e.message||'Falha ao salvar rascunho.','error')}finally{b.disabled=false}
+});
 $('logout').addEventListener('click',async()=>{await client.auth.signOut();location.replace('/')});
 $('themeBtn').addEventListener('click',()=>{const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.setItem('giro-theme',n)});
 document.documentElement.dataset.theme=localStorage.getItem('giro-theme')||'light';
