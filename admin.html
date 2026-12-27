@@ -118,8 +118,6 @@ $('settingsForm').addEventListener('submit',async e=>{e.preventDefault();const f
 $('restoreDefaults').addEventListener('click',async()=>{if(!confirm('Restaurar os parâmetros padrão?'))return;const r=await client.from('rotation_settings').update(defaults).eq('id',true);if(r.error){notify(r.error.message,'error');return}notify('Padrões restaurados.','success');await loadSettings()});
 document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',async()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x.id==='tab-'+b.dataset.tab));if(b.dataset.tab==='history'){try{await loadHistory()}catch(e){notify('Não foi possível carregar o histórico: '+e.message,'error')}}if(b.dataset.tab==='schedule'){try{await loadScheduleAvailability()}catch(e){scheduleNotice('Não foi possível carregar a disponibilidade: '+e.message,'error')}}}));
 
-function nextMonday(){const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const v=Object.fromEntries(p.map(x=>[x.type,x.value]));const d=new Date(Date.UTC(+v.year,+v.month-1,+v.day));d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7)+7);return d.toISOString().slice(0,10)}
-function addDays(day,n){const d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
 function rolesForCount(n){
  if(n===2)return ['Guichê 5','Guichê 4'];
  if(n===3)return ['Guichê 5','Guichê 4','Suporte 5+4'];
