@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#005ca9">
+<title>Minha escala · GiroAtende</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#17324f;background:#f2f5f9;--bg:#f2f5f9;--surface:#fff;--text:#17324f;--muted:#5b6d82;--line:#d8e1eb;--blue:#005ca9;--gold:#ffcb31;--green:#087443;--shadow:0 12px 34px #15385c12}
+html[data-theme=dark]{color-scheme:dark;--bg:#101827;--surface:#1e293b;--text:#f1f5f9;--muted:#c3cfdf;--line:#475569;--blue:#8bc8ff;--green:#86efac;--shadow:0 12px 34px #0004}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);min-height:100vh}button{font:inherit;min-height:42px;border:1px solid var(--line);border-radius:10px;padding:9px 13px;background:var(--surface);color:var(--text);font-weight:700;cursor:pointer}button:focus-visible{outline:3px solid #e0a800;outline-offset:3px}
+.topbar{background:#005ca9;color:#fff;border-bottom:4px solid var(--gold);padding:14px clamp(16px,4vw,48px);display:flex;align-items:center;gap:12px}.brand{margin-right:auto;display:flex;align-items:center;gap:11px}.logo{width:42px;height:42px;border-radius:12px;background:#fff;color:#005ca9;display:grid;place-items:center;font-size:27px;font-weight:900}.brand h1{font-size:1.2rem;margin:0}.brand p{margin:2px 0 0;color:#e4f2ff;font-size:.8rem}.actions{display:flex;gap:8px}.actions button{background:#fff;color:#17324f;border-color:#dce7f0}
+main{max-width:1050px;margin:0 auto;padding:30px 20px 56px}.welcome{margin-bottom:24px}.eyebrow{font-size:.76rem;text-transform:uppercase;letter-spacing:.1em;color:var(--blue);font-weight:800}.welcome h2{font-size:clamp(1.8rem,4vw,2.5rem);margin:8px 0}.welcome p{color:var(--muted);margin:0;line-height:1.6}.notice{padding:15px 17px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--muted);line-height:1.6;margin:18px 0}.notice strong{color:var(--text)}.day-list{display:grid;gap:12px}.day{display:grid;grid-template-columns:150px minmax(0,1fr);gap:16px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:17px 18px;box-shadow:var(--shadow)}.date strong{display:block;font-size:1.02rem}.date span{display:block;color:var(--muted);font-size:.85rem;margin-top:4px}.assignment{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.post{font-weight:800;font-size:1.02rem}.hours{color:var(--muted);font-variant-numeric:tabular-nums}.status{display:inline-flex;align-items:center;gap:6px;border:1px solid #b8e2c8;background:#eaf8ef;color:#12643b;border-radius:999px;padding:5px 10px;font-size:.76rem;font-weight:800;margin-top:8px}html[data-theme=dark] .status{background:#173c2a;color:#bbf7d0;border-color:#286447}.empty,.error{padding:24px;border:1px dashed var(--line);border-radius:16px;background:var(--surface);line-height:1.6;color:var(--muted)}.error{color:#b42318;border-color:#e8b6b1}.loading{color:var(--muted);padding:22px 0}.foot{margin-top:25px;color:var(--muted);font-size:.8rem}
+@media(max-width:620px){.topbar{padding:11px 12px}.brand{gap:8px}.logo{width:38px;height:38px}.brand h1{font-size:1.05rem}.brand p{display:none}.actions{gap:5px}.actions button{font-size:.8rem;padding:8px}.day{grid-template-columns:1fr;gap:10px;padding:15px}.assignment{align-items:flex-start}.hours{width:100%}main{padding:22px 13px 40px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+ <div class="brand"><span class="logo" aria-hidden="true">↻</span><div><h1>GiroAtende</h1><p>Minha escala de atendimento</p></div></div>
+ <div class="actions"><button id="theme" type="button">☾ Tema</button><button id="refresh" type="button">↻ Atualizar</button><button id="logout" type="button">Sair</button></div>
+</header>
+<main>
+ <section class="welcome"><span class="eyebrow">Área do funcionário</span><h2>Olá, <span id="name">...</span>!</h2><p>Acompanhe suas funções e horários nos dias em que a escala estiver confirmada.</p></section>
+ <div id="content" class="loading" role="status" aria-live="polite">Carregando sua escala...</div>
+ <p class="foot">GiroAtende · Consulte a chefia em caso de dúvidas sobre sua escala.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1"></script>
+<script src="/supabase-config.js"></script>
+<script>
+(function(){
+ const $=id=>document.getElementById(id);
+ const saved=localStorage.getItem('giro-theme')||'light';document.documentElement.dataset.theme=saved;
+ $('theme').textContent=saved==='dark'?'☀ Tema':'☾ Tema';
+ const configReady=window.supabase&&window.GIRO_SUPABASE_URL&&window.GIRO_SUPABASE_PUBLISHABLE_KEY;
+ if(!configReady){$('content').textContent='Não foi possível carregar a autenticação. Volte ao login e tente novamente.';$('content').className='error';return}
+ const client=window.supabase.createClient(window.GIRO_SUPABASE_URL,window.GIRO_SUPABASE_PUBLISHABLE_KEY,{auth:{autoRefreshToken:true,persistSession:true,detectSessionInUrl:true}});
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function dateLabel(value){const d=new Date(value+'T12:00:00');return {weekday:new Intl.DateTimeFormat('pt-BR',{weekday:'long'}).format(d),date:new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'long'}).format(d)}}
+ function clock(value){return String(value||'').slice(0,5)}
+ async function load(){
+  $('content').className='loading';$('content').textContent='Carregando sua escala...';
+  const session=await client.auth.getUser();const user=session.data&&session.data.user;
+  if(session.error||!user){location.replace('/');return}
+  const p=await client.from('profiles').select('name,role,active').eq('id',user.id).maybeSingle();
+  if(p.error||!p.data||!p.data.active){await client.auth.signOut();location.replace('/');return}
+  if(p.data.role==='admin'){location.replace('/admin.html');return}
+  if(p.data.role!=='user'){$('content').className='error';$('content').textContent='Este perfil não possui acesso à consulta de escala.';return}
+  $('name').textContent=p.data.name;
+  const r=await client.rpc('get_my_schedule');
+  if(r.error){$('content').className='error';$('content').textContent=r.error.message||'Não foi possível consultar sua escala.';return}
+  const rows=r.data||[];
+  if(!rows.length){$('content').className='notice';$('content').innerHTML='<strong>Nenhuma escala confirmada disponível.</strong><br>Quando a chefia confirmar sua próxima escala, ela aparecerá automaticamente aqui. Rascunhos ainda não são exibidos.';return}
+  $('content').className='day-list';
+  $('content').innerHTML=rows.map(x=>{const d=dateLabel(x.day);return '<article class="day"><div class="date"><strong>'+esc(d.weekday)+'</strong><span>'+esc(d.date)+'</span><span class="status">✓ Escala confirmada</span></div><div class="assignment"><span class="post">'+esc(x.post)+'</span><span class="hours">'+esc(clock(x.starts_at))+' – '+esc(clock(x.ends_at))+'</span></div></article>'}).join('');
+ }
+ $('refresh').addEventListener('click',load);
+ $('logout').addEventListener('click',async()=>{await client.auth.signOut();location.replace('/')});
+ $('theme').addEventListener('click',()=>{const n=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=n;localStorage.setItem('giro-theme',n);$('theme').textContent=n==='dark'?'☀ Tema':'☾ Tema'});
+ load().catch(e=>{$('content').className='error';$('content').textContent=e.message||'Falha ao carregar a escala.'});
+})();
+</script>
+</body>
+</html>
