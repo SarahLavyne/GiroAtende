@@ -116,6 +116,21 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
           <button class="primary" type="submit">Entrar <span aria-hidden="true">→</span></button>
           <button id="forgotLink" class="link-button" type="button">Esqueci minha senha</button>
           <button id="firstAccessLink" class="link-button" type="button">Primeiro acesso da administradora</button>
+          <button id="employeeAccessLink" class="link-button" type="button">Primeiro acesso do funcionário</button>
+        </form>
+        <form id="employeeAccessForm" class="hidden">
+          <label for="employeeEmail">E-mail cadastrado pela chefia
+            <input id="employeeEmail" name="email" type="email" autocomplete="email" placeholder="O mesmo e-mail do seu cadastro" required>
+          </label>
+          <label for="employeePassword">Crie sua senha
+            <input id="employeePassword" name="password" type="password" autocomplete="new-password" placeholder="Pelo menos 8 caracteres" required minlength="8">
+          </label>
+          <label for="employeePasswordConfirm">Confirme sua senha
+            <input id="employeePasswordConfirm" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Digite a senha novamente" required minlength="8">
+          </label>
+          <button class="primary" type="submit">Solicitar primeiro acesso <span aria-hidden="true">→</span></button>
+          <button id="backFromEmployeeAccess" class="link-button" type="button">Voltar para o login</button>
+          <p class="notice-box">Use exatamente o e-mail que a chefia informou no seu cadastro. Após confirmar o e-mail recebido, seu acesso será vinculado automaticamente ao seu perfil de funcionário.</p>
         </form>
         <form id="firstAccessForm" class="hidden">
           <label for="adminName">Nome completo
@@ -169,7 +184,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
 <script>
 (function(){
   const $ = function(id){return document.getElementById(id)};
-  const forms = [$('loginForm'),$('forgotForm'),$('updateForm'),$('firstAccessForm')];
+  const forms = [$('loginForm'),$('forgotForm'),$('updateForm'),$('firstAccessForm'),$('employeeAccessForm')];
   const firstAccessFlow = new URLSearchParams(location.search).get('first-access') === '1';
   let recoveryFlow = new URLSearchParams(location.search).get('recovery') === '1';
   let activeProfile = null;
@@ -198,6 +213,10 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       $('updateForm').classList.remove('hidden');
       $('cardTitle').textContent='Defina uma nova senha';
       $('cardSubtitle').textContent='Escolha uma senha segura para continuar.';
+    }else if(which==='employeeAccess'){
+      $('employeeAccessForm').classList.remove('hidden');
+      $('cardTitle').textContent='Primeiro acesso do funcionário';
+      $('cardSubtitle').textContent='Crie seu acesso usando o e-mail informado no cadastro da equipe.';
     }else if(which==='firstAccess'){
       $('firstAccessForm').classList.remove('hidden');
       $('cardTitle').textContent='Primeiro acesso';
@@ -243,6 +262,17 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       profileResult=await client.from('profiles').select('name,role,active,must_change_password').eq('id',user.id).maybeSingle();
       profile=profileResult.data;
     }
+    if(!profile && !profileResult.error && !bootstrapName){
+      const claim=await client.rpc('claim_employee_account');
+      if(claim.error){
+        await client.auth.signOut({scope:'local'});
+        mode('login');
+        showMessage(claim.error.message || 'Não foi possível vincular seu cadastro. Confira o e-mail com a chefia.','error');
+        return;
+      }
+      profileResult=await client.from('profiles').select('name,role,active,must_change_password').eq('id',user.id).maybeSingle();
+      profile=profileResult.data;
+    }
     if(profileResult.error || !profile || !profile.active || !['admin','user','tech'].includes(profile.role)){
       await client.auth.signOut({scope:'local'});
       mode('login');
@@ -256,6 +286,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
       return;
     }
     if(profile.role==='admin'){location.replace('/admin.html');return;}
+    if(profile.role==='user'){location.replace('/minha-escala.html');return;}
     $('authViews').classList.add('hidden');
     $('welcomeView').classList.remove('hidden');
     $('profileName').textContent=profile.name;
@@ -286,6 +317,8 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
   });
   $('forgotLink').addEventListener('click',function(){mode('forgot')});
   $('firstAccessLink').addEventListener('click',function(){mode('firstAccess')});
+  $('employeeAccessLink').addEventListener('click',function(){mode('employeeAccess')});
+  $('backFromEmployeeAccess').addEventListener('click',function(){mode('login')});
   $('backFromFirstAccess').addEventListener('click',function(){mode('login')});
   $('backLogin').addEventListener('click',function(){mode('login')});
   $('firstAccessForm').addEventListener('submit',async function(event){
@@ -314,6 +347,27 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 26px;color:var(--muted);fon
     }catch(error){
       showMessage(friendlyError(error),'error');
     }finally{busy($('firstAccessForm'),false)}
+  });
+  $('employeeAccessForm').addEventListener('submit',async function(event){
+    event.preventDefault();clearMessage();busy($('employeeAccessForm'),true,'Criando acesso...');
+    try{
+      const email=$('employeeEmail').value.trim().toLowerCase();
+      const password=$('employeePassword').value;
+      const confirm=$('employeePasswordConfirm').value;
+      if(password.length<8)throw new Error('A senha precisa ter pelo menos 8 caracteres.');
+      if(password!==confirm)throw new Error('As senhas não conferem.');
+      const result=await client.auth.signUp({email:email,password:password,options:{emailRedirectTo:location.origin+'/?employee-access=1'}});
+      if(result.error)throw result.error;
+      if(result.data&&result.data.session){
+        const claim=await client.rpc('claim_employee_account');
+        if(claim.error)throw claim.error;
+        await enterWithCurrentSession();
+      }else{
+        mode('login');
+        showMessage('Cadastro iniciado! Enviamos um link de confirmação. Depois de confirmar, entre com seu e-mail e senha para concluir o vínculo com seu cadastro.','success');
+      }
+    }catch(error){showMessage(error.message||friendlyError(error),'error')}
+    finally{busy($('employeeAccessForm'),false)}
   });
   $('loginForm').addEventListener('submit',async function(event){
     event.preventDefault();clearMessage();busy($('loginForm'),true,'Verificando...');
