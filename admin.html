@@ -164,13 +164,29 @@ async function buildDailyPreview(rows,monday){
    out.push({day_offset:day,day:addDays(monday,day),day_name:weekdayNames[day],staff_id:w.id,staff_name:w.display_name,post:role,starts_at:w.details.starts_at,ends_at:w.details.ends_at});
   });
  }
+ // Intervalos: uma pessoa por vez, preservando a quantidade mínima de pessoas disponíveis.
+ const breakMinutes=Number(currentSettings?.break_minutes||30);
+ const earliest=String(currentSettings?.earliest_break||'08:00').slice(0,5);
+ const latest=String(currentSettings?.latest_break||'12:00').slice(0,5);
+ const minimum=Number(currentSettings?.min_available_for_break||4);
+ const toMins=v=>{const [hh,mm]=String(v).slice(0,5).split(':').map(Number);return hh*60+mm};
+ const fromMins=v=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
+ for(let day=0;day<5;day++){
+  const daily=out.filter(x=>x.day_offset===day);
+  if(daily.length<=minimum)continue;
+  daily.forEach((x,i)=>{
+   const start=toMins(earliest)+i*breakMinutes;
+   const end=start+breakMinutes;
+   if(end<=toMins(latest)+breakMinutes){x.break_starts_at=fromMins(start);x.break_ends_at=fromMins(end)}
+  });
+ }
  return out;
 }
 function renderSchedulePreview(rows){
  const monday=$('scheduleDay').value;const n=rows.length/5;
  $('scheduleSummary').innerHTML='<p class="sub">Período: '+new Date(monday+'T12:00:00').toLocaleDateString('pt-BR')+' a '+new Date(addDays(monday,4)+'T12:00:00').toLocaleDateString('pt-BR')+' · '+n+' pessoas por dia · funções redistribuídas diariamente. Você pode trocar os nomes antes de salvar.</p>';
  const options=staffId=>scheduleWorkers.map(w=>'<option value="'+w.id+'" '+(w.id===staffId?'selected':'')+'>'+escapeHtml(w.display_name)+'</option>').join('');
- $('schedulePreview').innerHTML='<table><thead><tr><th>Dia</th><th>Funcionário (editável)</th><th>Função do dia</th><th>Expediente</th></tr></thead><tbody>'+rows.map((x,i)=>'<tr><td>'+x.day_name+'</td><td><select data-schedule-row="'+i+'" aria-label="Funcionário para '+x.day_name+' - '+escapeHtml(x.post)+'">'+options(x.staff_id)+'</select></td><td><span class="pill">'+escapeHtml(x.post)+'</span></td><td>'+time(x.starts_at)+'–'+time(x.ends_at)+'</td></tr>').join('')+'</tbody></table>';
+ $('schedulePreview').innerHTML='<table><thead><tr><th>Dia</th><th>Funcionário (editável)</th><th>Função do dia</th><th>Expediente</th><th>Intervalo</th></tr></thead><tbody>'+rows.map((x,i)=>'<tr><td>'+x.day_name+'</td><td><select data-schedule-row="'+i+'" aria-label="Funcionário para '+x.day_name+' - '+escapeHtml(x.post)+'">'+options(x.staff_id)+'</select></td><td><span class="pill">'+escapeHtml(x.post)+'</span></td><td>'+time(x.starts_at)+'–'+time(x.ends_at)+'</td><td>'+(x.break_starts_at?time(x.break_starts_at)+'–'+time(x.break_ends_at):'—')+'</td></tr>').join('')+'</tbody></table>';
  $('schedulePreview').querySelectorAll('[data-schedule-row]').forEach(el=>el.addEventListener('change',()=>{
   const row=schedulePreviewRows[Number(el.dataset.scheduleRow)],worker=scheduleWorkers.find(w=>w.id===el.value);
   if(!row||!worker)return;
@@ -196,7 +212,7 @@ $('saveSchedule').addEventListener('click',async()=>{
  if(!confirm('Salvar os cinco dias como rascunho, com funções diferentes a cada dia?'))return;
  const b=$('saveSchedule');b.disabled=true;
  try{
-  const payload=schedulePreviewRows.map(({day_offset,staff_id,post,starts_at,ends_at})=>({day_offset,staff_id,post,starts_at,ends_at}));
+  const payload=schedulePreviewRows.map(({day_offset,staff_id,post,starts_at,ends_at,break_starts_at,break_ends_at})=>({day_offset,staff_id,post,starts_at,ends_at,break_starts_at:break_starts_at||null,break_ends_at:break_ends_at||null}));
   const {error}=await client.rpc('save_weekly_schedule_draft',{p_week_start:scheduleGeneratedDay,p_assignments:payload});
   if(error)throw error;
   scheduleDraftSaved=true;$('confirmSchedule').disabled=false;scheduleNotice('Rascunho salvo para os cinco dias úteis. Revise e, quando estiver tudo certo, confirme e publique.','success');
